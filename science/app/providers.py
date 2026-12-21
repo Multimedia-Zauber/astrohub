@@ -13,6 +13,7 @@ router = APIRouter(prefix="/data")
 CACHE = Path(__file__).resolve().parents[2] / "runtime" / "provider-cache"
 LOCK = Lock()
 NOAA = "https://services.swpc.noaa.gov/products/"
+RTSW = "https://services.swpc.noaa.gov/json/rtsw/"
 WEATHER = "https://api.open-meteo.com/v1/forecast"
 GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
 RELEASE = "https://api.github.com/repos/Multimedia-Zauber/astrohub/releases/latest"
@@ -54,30 +55,55 @@ def retrieve(url, ttl=300):
     return {**payload, "cached": False, "stale": False}
 
 
-def latest(table):
-    """Use the last row with actual data; never invent values for blanks."""
-    if not isinstance(table, list) or len(table) < 2 or not isinstance(table[0], list):
+def latest(table, fields=(), aliases=None):
+    """Normalize NOAA legacy tables and current JSON object products.
+
+    Current RTSW products include multiple spacecraft. Only the designated
+    active source is used; sample timestamps, not array order, determine recency.
+    """
+    if not isinstance(table, list) or not table:
         return None
-    header = [str(k).lower() for k in table[0]]
-    for row in reversed(table[1:]):
-        if isinstance(row, list) and len(row) == len(header) and any(v not in (None, "") for v in row[1:]):
-            return dict(zip(header, row))
-    return None
+    aliases = aliases or {}
+    if isinstance(table[0], list):
+        header = [str(k).lower() for k in table[0]]
+        records = [dict(zip(header, row)) for row in table[1:] if isinstance(row, list) and len(row) == len(header)]
+    else:
+        records = [{str(k).lower(): v for k, v in row.items()} for row in table if isinstance(row, dict)]
+    candidates = []
+    for row in records:
+        for source, dest in aliases.items():
+            if source in row:
+                row[dest] = row[source]
+        if "active" in row and row["active"] is not True:
+            continue
+        if row.get("overall_quality") not in (None, 0, "0"):
+            continue
+        if not any(row.get(k) not in (None, "") for k in (fields or tuple(k for k in row if k != "time_tag"))):
+            continue
+        try:
+            moment = datetime.fromisoformat(str(row["time_tag"]).replace("Z", "+00:00"))
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+        except (KeyError, ValueError):
+            continue
+        candidates.append((moment, row))
+    return max(candidates, key=lambda item: item[0])[1] if candidates else None
 
 
-def sample(url):
+def sample(url, fields, aliases=None):
     answer = retrieve(url)
-    return {**answer, "value": latest(answer["value"])}
+    value = latest(answer["value"], fields, aliases)
+    return {**answer, "value": value, "stale": answer["stale"] or value is None}
 
 
 @router.get("/space")
 def space():
-    # Independent availability and timestamp for each product.
     from concurrent.futures import ThreadPoolExecutor
-    urls = [NOAA + "noaa-planetary-k-index.json", NOAA + "solar-wind/plasma-1-day.json", NOAA + "solar-wind/mag-1-day.json"]
     with ThreadPoolExecutor(max_workers=3) as executor:
-        kp, plasma, mag = list(executor.map(sample, urls))
-    return {"source": "NOAA SWPC", "kp": kp, "plasma": plasma, "mag": mag}
+        kp = executor.submit(sample, NOAA + "noaa-planetary-k-index.json", ("kp",))
+        plasma = executor.submit(sample, RTSW + "rtsw_wind_1m.json", ("speed", "density"), {"proton_speed": "speed", "proton_density": "density", "proton_temperature": "temperature"})
+        mag = executor.submit(sample, RTSW + "rtsw_mag_1m.json", ("bz_gsm", "bt"))
+        return {"source": "NOAA SWPC", "kp": kp.result(), "plasma": plasma.result(), "mag": mag.result()}
 
 
 @router.get("/weather")
