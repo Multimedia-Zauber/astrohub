@@ -8,6 +8,26 @@ AstroHub is designed to make astronomy easier without hiding the science. It com
 
 **Developed by Multimedia Zauber.**
 
+## Start the field alpha locally
+
+Requirements: Python 3.11+, Node.js 22 LTS and npm. Download or clone the repository and run from its root:
+
+```bash
+python -m venv .venv
+# macOS/Linux: source .venv/bin/activate
+# Windows (PowerShell): .venv\Scripts\Activate.ps1
+python -m pip install -r science/requirements.txt
+python start-astrohub.py
+```
+
+The launcher installs locked frontend dependencies and builds the UI on the first run (internet required). It opens **http://127.0.0.1:8090**. Subsequent launches can work offline; `python start-astrohub.py --build` rebuilds after pulling changes. Use only local loopback; this alpha is not a hardened public server.
+
+**Working in this alpha:** German UI, coordinate/place search, multiple named workspaces, red night mode, offline solar-system positions and an explicitly small starter catalog, observation log, instrument optics, timestamped meteor sessions with pause/corrections/CSV/JSON/PDF, backup import/export, cached NOAA SWPC/Open-Meteo data, foreground threshold rules and GitHub release lookup. Data provenance and missing data are shown. The PWA caches the built application after first successful loading.
+
+**Limitations:** Browser localStorage (not SQLite/IndexedDB integration yet); back up before clearing browser data or changing ports. No background notification delivery, SMTP or live RSS feed; no multi-device sync, scientific calibration, ZHR, triangulation, MPOS, radio/spectroscopy, device drivers, data-pack installation or automatic updates. Workspaces are labels sharing the same records. This is a usable field alpha, not the finished scientific suite.
+
+NOAA SWPC public data: https://www.swpc.noaa.gov/ · Weather/geocoding: https://open-meteo.com/ · Offline ephemerides: Astronomy Engine (MIT). Displayed times use device timezone unless marked UTC. Catalog positions are approximate J2000 starter entries; do not use for precision astrometry.
+
 ## Vision
 
 AstroHub should work for beginners, experienced observers, astrophotographers, astronomy groups and citizen-science projects. Users choose what they want to do; AstroHub exposes additional complexity only when useful.

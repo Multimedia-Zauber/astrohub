@@ -1,135 +1,149 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { load, persist, initial, uid, validState, validPlace, download, sessionCsv, elapsed } from './model';
+import type { State, Place, Equipment, Session, Alert } from './model';
+import { sky, conditions, optics } from './astro';
+import type { Target } from './astro';
+import { query, number, isFresh } from './data';
+import type { Space, Weather, Update, PlaceResult } from './data';
 import './styles.css';
 
-type Theme = 'dark' | 'night';
-type Language = 'de' | 'en' | 'fr';
-type Level = 'simple' | 'advanced' | 'science';
-type Interest = 'observe' | 'photo' | 'meteors' | 'aurora' | 'sun' | 'science' | 'hardware';
-
-type Health = {
-  status: string;
-  version: string;
-  database: string;
-  science: string;
-};
-
-const interests: { id: Interest; icon: string; label: Record<Language, string> }[] = [
-  { id: 'observe', icon: '🔭', label: { de: 'Beobachten', en: 'Observing', fr: 'Observer' } },
-  { id: 'photo', icon: '📸', label: { de: 'Astrofotografie', en: 'Astrophotography', fr: 'Astrophotographie' } },
-  { id: 'meteors', icon: '☄️', label: { de: 'Meteore', en: 'Meteors', fr: 'Météores' } },
-  { id: 'aurora', icon: '🌌', label: { de: 'Polarlicht', en: 'Aurora', fr: 'Aurores' } },
-  { id: 'sun', icon: '☀️', label: { de: 'Sonne', en: 'Sun', fr: 'Soleil' } },
-  { id: 'science', icon: '🔬', label: { de: 'Wissenschaft', en: 'Science', fr: 'Science' } },
-  { id: 'hardware', icon: '🛠️', label: { de: 'Hardware', en: 'Hardware', fr: 'Matériel' } },
-];
-
-const copy = {
-  de: {
-    tagline: 'Deine offene Astronomie-Plattform', start: "Los geht's", free: 'Kostenlos · Open Source · Local First',
-    language: 'Sprache', interests: 'Was interessiert dich?', interestsHint: 'Du kannst mehrere Bereiche auswählen.',
-    level: 'Wie möchtest du AstroHub verwenden?', simple: 'Einfach', simpleText: 'AstroHub erklärt mir die wichtigsten Informationen.',
-    advanced: 'Erweitert', advancedText: 'Ich möchte zusätzliche astronomische Daten sehen.', science: 'Wissenschaftlich', scienceText: 'Ich benötige Rohdaten und wissenschaftliche Werkzeuge.',
-    location: 'Wo beobachtest du normalerweise?', place: 'Ort oder Standortname', lat: 'Breitengrad', lon: 'Längengrad', later: 'Später einrichten',
-    workspace: 'Dein erster Workspace', workspaceHint: 'AstroHub schlägt ihn anhand deiner Interessen vor.', finish: 'AstroHub starten', back: 'Zurück', next: 'Weiter',
-    night: 'Astro Night', dark: 'Dark', status: 'Systemstatus', core: 'Core', database: 'SQLite', scienceService: 'Science', ready: 'Dein AstroHub ist bereit.', reset: 'Onboarding erneut öffnen',
-  },
-  en: {
-    tagline: 'Your open astronomy platform', start: 'Get started', free: 'Free · Open Source · Local First', language: 'Language', interests: 'What interests you?', interestsHint: 'Choose more than one area.',
-    level: 'How would you like to use AstroHub?', simple: 'Simple', simpleText: 'AstroHub explains the most important information.', advanced: 'Advanced', advancedText: 'I want to see additional astronomy data.', science: 'Scientific', scienceText: 'I need raw data and scientific tools.',
-    location: 'Where do you usually observe?', place: 'Place or location name', lat: 'Latitude', lon: 'Longitude', later: 'Set up later', workspace: 'Your first workspace', workspaceHint: 'AstroHub suggests it from your interests.', finish: 'Start AstroHub', back: 'Back', next: 'Continue', night: 'Astro Night', dark: 'Dark', status: 'System status', core: 'Core', database: 'SQLite', scienceService: 'Science', ready: 'Your AstroHub is ready.', reset: 'Open onboarding again',
-  },
-  fr: {
-    tagline: "Votre plateforme d'astronomie ouverte", start: 'Commencer', free: 'Gratuit · Open Source · Local First', language: 'Langue', interests: 'Qu’est-ce qui vous intéresse ?', interestsHint: 'Vous pouvez choisir plusieurs domaines.',
-    level: 'Comment souhaitez-vous utiliser AstroHub ?', simple: 'Simple', simpleText: "AstroHub m'explique les informations essentielles.", advanced: 'Avancé', advancedText: 'Je souhaite voir davantage de données astronomiques.', science: 'Scientifique', scienceText: "J'ai besoin de données brutes et d'outils scientifiques.",
-    location: "Où observez-vous habituellement ?", place: 'Lieu ou nom du site', lat: 'Latitude', lon: 'Longitude', later: 'Configurer plus tard', workspace: 'Votre premier espace', workspaceHint: 'AstroHub le propose selon vos intérêts.', finish: 'Démarrer AstroHub', back: 'Retour', next: 'Continuer', night: 'Astro Night', dark: 'Dark', status: 'État du système', core: 'Core', database: 'SQLite', scienceService: 'Science', ready: 'Votre AstroHub est prêt.', reset: "Relancer l'accueil",
-  },
-} as const;
-
+const views = [['home','◈','Übersicht'],['sky','✦','Himmel & Suche'],['space','☉','Sonne & Wetter'],['meteor','↗','Meteor-Zähler'],['log','▤','Beobachtungsbuch'],['equipment','◎','Ausrüstung & Optik'],['alerts','◷','Alarme'],['settings','⚙','Einstellungen']] as const;
+type View = typeof views[number][0];
+const fmt = (v: number|null|undefined, digits=1) => v==null || !Number.isFinite(v) ? '–' : v.toLocaleString('de-CH',{maximumFractionDigits:digits});
+const time = (v: Date|string|null|undefined) => v ? new Date(v).toLocaleString('de-CH',{dateStyle:'short',timeStyle:'short'}) : '–';
+const stamp = () => new Date().toISOString();
+const archiveDate = () => new Date().toISOString().slice(0,10);
+const decimal = (v: FormDataEntryValue|null) => typeof v==='string'&&v.trim() ? Number(v.replace(',','.')) : NaN;
+function Panel({title,children,action}: {title:string;children:React.ReactNode;action?:React.ReactNode}) { return <section className="panel"><div className="panel-title"><h2>{title}</h2>{action}</div>{children}</section>; }
+function Metric({label,value,detail}: {label:string;value:string;detail?:string}) { return <div className="metric"><span>{label}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div>; }
+function Empty({children}: {children:React.ReactNode}) {return <p className="empty">{children}</p>;}
 function App() {
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('astrohub.theme') as Theme) || 'dark');
-  const [language, setLanguage] = useState<Language>(() => (localStorage.getItem('astrohub.language') as Language) || 'de');
-  const [step, setStep] = useState(() => Number(localStorage.getItem('astrohub.onboarding.complete')) ? 6 : 0);
-  const [selected, setSelected] = useState<Interest[]>([]);
-  const [level, setLevel] = useState<Level>('simple');
-  const [place, setPlace] = useState('');
-  const [latitude, setLatitude] = useState('');
-  const [longitude, setLongitude] = useState('');
-  const [health, setHealth] = useState<Health | null>(null);
-
-  const t = copy[language];
-  const workspace = useMemo(() => selected.includes('photo') ? '📸 My Foto' : selected.includes('meteors') ? '☄️ My Meteore' : selected.includes('science') ? '🔬 My Science' : '🔭 My Beobachtung', [selected]);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('astrohub.theme', theme);
-  }, [theme]);
-
-  useEffect(() => {
-    document.documentElement.lang = language;
-    localStorage.setItem('astrohub.language', language);
-  }, [language]);
-
-  useEffect(() => {
-    fetch('http://127.0.0.1:8080/api/v1/health').then(r => r.ok ? r.json() : Promise.reject()).then(setHealth).catch(() => setHealth(null));
-  }, []);
-
-  const toggleInterest = (id: Interest) => setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
-  const finish = () => {
-    localStorage.setItem('astrohub.onboarding.complete', '1');
-    localStorage.setItem('astrohub.profile', JSON.stringify({ language, interests: selected, level, location: { place, latitude, longitude }, workspace }));
-    setStep(6);
+  const [problem,setProblem]=useState('');
+  const [state,setState]=useState<State>(()=>{try{return load();}catch{return initial;}});
+  const [locked,setLocked]=useState(()=>{try{load();return false;}catch{return true;}});
+  const ref=useRef(state);
+  const [view,setView]=useState<View>(state.places.length?'home':'settings');
+  const [now,setNow]=useState(Date.now());
+  const [space,setSpace]=useState<Space|null>(null);
+  const [weather,setWeather]=useState<Weather|null>(null);
+  const [update,setUpdate]=useState<Update|null>(null);
+  const [fetching,setFetching]=useState(false);
+  const [dataStatus,setDataStatus]=useState('Noch nicht synchronisiert');
+  const [online,setOnline]=useState(navigator.onLine);
+  const [notice,setNotice]=useState('');
+  const [mobile,setMobile]=useState(false);
+  const [date,setDate]=useState('');
+  const [search,setSearch]=useState('');
+  const [visible,setVisible]=useState(true);
+  const [favoritesOnly,setFavoritesOnly]=useState(false);
+  const [selectedTarget,setSelected]=useState<Target|null>(null);
+  const [lookup,setLookup]=useState('');
+  const [places,setPlaces]=useState<PlaceResult[]>([]);
+  const [placeStatus,setPlaceStatus]=useState('');
+  const [draft,setDraft]=useState({name:'',lat:'',lon:'',elevation:'0'});
+  const [activeSession,setActiveSession]=useState('');
+  const [magnitude,setMagnitude]=useState('');
+  const [shower,setShower]=useState('');
+  const [target,setTarget]=useState('');
+  const [alertKind,setAlertKind]=useState<Alert['kind']>('kp');
+  const [allowNotify,setAllowNotify]=useState(typeof Notification!=='undefined'&&Notification.permission==='granted');
+  const fileRef=useRef<HTMLInputElement>(null);
+  const active=state.places.find(p=>p.id===state.activePlace);
+  const session=state.sessions.find(s=>s.id===activeSession)??state.sessions.find(s=>!s.ended)??state.sessions[0];
+  const commit=(fn:(s:State)=>State, unlock=false)=>{
+    if(locked&&!unlock){setProblem('Datenbestand gesperrt. Bitte gültige Sicherung importieren.');return false;}
+    try { const next=fn(ref.current); if(!validState(next))throw Error('Ungültige Eingaben');persist(next);ref.current=next;setState(next);setProblem('');return true; }
+    catch(e){setProblem(e instanceof Error?e.message:'Speichern fehlgeschlagen');return false;}
   };
-
-  return (
-    <main className="app-shell">
-      <header className="topbar">
-        <strong>🌌 AstroHub</strong>
-        <div className="theme-switch" aria-label="Display mode">
-          <button className={theme === 'dark' ? 'active' : ''} onClick={() => setTheme('dark')}>🌙 {t.dark}</button>
-          <button className={theme === 'night' ? 'active' : ''} onClick={() => setTheme('night')}>🔴 {t.night}</button>
-        </div>
-      </header>
-
-      <section className="panel">
-        {step === 0 && <div className="welcome">
-          <div className="orb">✦</div><p className="kicker">0.1 Alpha</p><h1>AstroHub</h1><p className="lead">{t.tagline}</p>
-          <button className="primary" onClick={() => setStep(1)}>{t.start} →</button><p className="quiet">{t.free}</p><p className="signature">Developed by Multimedia Zauber</p>
-        </div>}
-
-        {step === 1 && <Wizard title={t.language} step={1} back={() => setStep(0)} next={() => setStep(2)} labels={t}>
-          <div className="choice-grid three"><Choice active={language === 'de'} onClick={() => setLanguage('de')} title="🇩🇪 Deutsch"/><Choice active={language === 'en'} onClick={() => setLanguage('en')} title="🇬🇧 English"/><Choice active={language === 'fr'} onClick={() => setLanguage('fr')} title="🇫🇷 Français"/></div>
-        </Wizard>}
-
-        {step === 2 && <Wizard title={t.interests} subtitle={t.interestsHint} step={2} back={() => setStep(1)} next={() => setStep(3)} labels={t}>
-          <div className="choice-grid">{interests.map(item => <Choice key={item.id} active={selected.includes(item.id)} onClick={() => toggleInterest(item.id)} title={`${item.icon} ${item.label[language]}`}/>)}</div>
-        </Wizard>}
-
-        {step === 3 && <Wizard title={t.level} step={3} back={() => setStep(2)} next={() => setStep(4)} labels={t}>
-          <div className="stack"><Choice active={level === 'simple'} onClick={() => setLevel('simple')} title={`🌱 ${t.simple}`} text={t.simpleText}/><Choice active={level === 'advanced'} onClick={() => setLevel('advanced')} title={`🔭 ${t.advanced}`} text={t.advancedText}/><Choice active={level === 'science'} onClick={() => setLevel('science')} title={`🔬 ${t.science}`} text={t.scienceText}/></div>
-        </Wizard>}
-
-        {step === 4 && <Wizard title={t.location} step={4} back={() => setStep(3)} next={() => setStep(5)} labels={t}>
-          <div className="form"><label>{t.place}<input value={place} onChange={e => setPlace(e.target.value)} placeholder="Gurnigel"/></label><div className="coords"><label>{t.lat}<input inputMode="decimal" value={latitude} onChange={e => setLatitude(e.target.value)}/></label><label>{t.lon}<input inputMode="decimal" value={longitude} onChange={e => setLongitude(e.target.value)}/></label></div><button className="text-button" onClick={() => { setPlace(''); setLatitude(''); setLongitude(''); setStep(5); }}>{t.later}</button></div>
-        </Wizard>}
-
-        {step === 5 && <Wizard title={t.workspace} subtitle={t.workspaceHint} step={5} back={() => setStep(4)} next={finish} nextLabel={t.finish} labels={t}>
-          <div className="workspace-card"><span>WORKSPACE</span><strong>{workspace}</strong><p>{place || 'Local First'} · {level}</p></div>
-        </Wizard>}
-
-        {step === 6 && <div className="dashboard"><p className="kicker">{workspace}</p><h1>{t.ready}</h1><div className="status-card"><h2>{t.status}</h2><div className="status-row"><span>{t.core}</span><b>{health?.status ?? 'offline'}</b></div><div className="status-row"><span>{t.database}</span><b>{health?.database ?? 'offline'}</b></div><div className="status-row"><span>{t.scienceService}</span><b>{health?.science ?? 'offline'}</b></div></div><button className="secondary" onClick={() => { localStorage.removeItem('astrohub.onboarding.complete'); setStep(0); }}>{t.reset}</button></div>}
-      </section>
-      <footer>{t.free} · Developed by Multimedia Zauber</footer>
-    </main>
-  );
+  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000); const sync=()=>setOnline(navigator.onLine);window.addEventListener('online',sync);window.addEventListener('offline',sync);return()=>{clearInterval(timer);window.removeEventListener('online',sync);window.removeEventListener('offline',sync);};},[]);
+  useEffect(()=>{document.documentElement.dataset.night=String(state.night);},[state.night]);
+  const instant=date?new Date(date):new Date(Math.floor(now/60000)*60000);
+  const items=useMemo(()=>active&&Number.isFinite(instant.getTime())?sky(active,instant):[],[active,instant.getTime()]);
+  const selected=items.find(t=>t.id===selectedTarget?.id)??null;
+  const local=useMemo(()=>active?conditions(active,new Date(Math.floor(now/60000)*60000)):null,[active,Math.floor(now/60000)]);
+  const controller=useRef<AbortController|null>(null);
+  const refresh=async()=>{
+    controller.current?.abort();const c=new AbortController();controller.current=c;setFetching(true);
+    const tasks=[query<Space>('/data/space',c.signal).then(v=>{if(!c.signal.aborted)setSpace(v);}),query<Update>('/data/updates',c.signal).then(v=>{if(!c.signal.aborted)setUpdate(v);})];
+    if(active)tasks.push(query<Weather>('/data/weather?lat='+active.lat+'&lon='+active.lon,c.signal).then(v=>{if(!c.signal.aborted)setWeather(v);}));
+    const results=await Promise.allSettled(tasks);if(c.signal.aborted)return;
+    setDataStatus(results.some(r=>r.status==='rejected')?'Mindestens eine Datenquelle nicht erreichbar':'Datenabfrage: '+time(stamp()));setFetching(false);
+  };
+  useEffect(()=>{setWeather(null);void refresh();const id=setInterval(()=>void refresh(),300000);return()=>{clearInterval(id);controller.current?.abort();};},[active?.id,online]);
+  const kp=number(space?.kp.value?.kp);
+  const cloud=number(weather?.value?.current?.cloud_cover);
+  const kpFresh=isFresh(space?.kp,240,space?.kp.value?.time_tag), weatherFresh=isFresh(weather,90,weather?.value?.current?.time);
+  useEffect(()=>{
+    if(!online||locked)return;
+    for(const rule of ref.current.alerts){
+      if(!rule.enabled)continue;
+      const val=rule.kind==='kp'?kp:cloud;const fresh=rule.kind==='kp'?kpFresh:weatherFresh;
+      if(!fresh||val===null)continue;
+      const hit=rule.kind==='kp'?val>=rule.threshold:val<=rule.threshold;
+      if(hit&&!rule.fired){
+        if(commit(s=>({...s,alerts:s.alerts.map(a=>a.id===rule.id?{...a,fired:stamp()}:a)}))){
+          const message=rule.kind==='kp'?'Kp-Schwelle erreicht: '+val+' (keine lokale Sichtbarkeitsgarantie)':'Wolken-Schwelle erreicht: '+val+' %';
+          setNotice(message);if(allowNotify&&typeof Notification!=='undefined'&&Notification.permission==='granted'){try{new Notification('AstroHub',{body:message});}catch{/* in-app notice remains */}}
+        }
+      }else if(!hit&&rule.fired)commit(s=>({...s,alerts:s.alerts.map(a=>a.id===rule.id?{...a,fired:null}:a)}));
+    }
+  },[kp,cloud,kpFresh,weatherFresh,online,state.alerts,allowNotify,locked]);
+  const record=()=>{if(!session||session.ended||session.pausedAt)return;const id=session.id;const at=stamp();commit(s=>({...s,sessions:s.sessions.map(x=>x.id===id?{...x,events:[...x.events,{id:uid(),at,magnitude,shower,invalid:false}]}:x)}));};
+  useEffect(()=>{const listener=(e:KeyboardEvent)=>{if(view==='meteor'&&e.code==='Space'&&!e.repeat&&e.target instanceof HTMLElement&&!['INPUT','TEXTAREA','SELECT','BUTTON'].includes(e.target.tagName)&&!e.target.isContentEditable){e.preventDefault();record();}};window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener);},[view,session,magnitude,shower]);
+  const startSession=(e:React.FormEvent<HTMLFormElement>)=>{e.preventDefault();if(!active)return;const data=new FormData(e.currentTarget);if(state.sessions.some(s=>!s.ended)){setProblem('Bitte zuerst die laufende Sitzung beenden.');return;}const s:Session={id:uid(),name:String(data.get('name')).trim()||'Meteorbeobachtung',place:{...active},started:stamp(),ended:null,pausedAt:null,pausedMs:0,events:[],notes:''};if(commit(v=>({...v,sessions:[s,...v.sessions]})))setActiveSession(s.id);};
+  const modifySession=(fn:(s:Session)=>Session)=>{if(session)commit(v=>({...v,sessions:v.sessions.map(s=>s.id===session.id?fn(s):s)}));};
+  const finish=()=>modifySession(s=>({...s,ended:stamp(),pausedMs:s.pausedMs+(s.pausedAt?Date.now()-Date.parse(s.pausedAt):0),pausedAt:null}));
+  const exportPdf=async(s:Session)=>{
+    try{
+      const {jsPDF}=await import('jspdf');const pdf=new jsPDF();let y=18;
+      const write=(line:string)=>{for(const l of pdf.splitTextToSize(line,180)){if(y>277){pdf.addPage();y=18;}pdf.text(l,15,y);y+=6;}};
+      pdf.setFontSize(18);write('AstroHub | Meteorbeobachtung');pdf.setFontSize(10);
+      for(const row of [s.name,'Standort: '+s.place.name+' ('+s.place.lat+', '+s.place.lon+')','Hoehe: '+s.place.elevation+' m','Beginn UTC: '+s.started,'Ende UTC: '+(s.ended??'laufend'),'Aktive Dauer: '+fmt(elapsed(s,Date.now())/60)+' min','Gueltige Meteore: '+s.events.filter(e=>!e.invalid).length,'Notizen: '+s.notes,'UTC-Zeit | Magnitude | Strom | Gueltig'])write(row);
+      for(const e of s.events)write(e.at+' | '+(e.magnitude||'–')+' | '+(e.shower||'–')+' | '+(e.invalid?'nein':'ja'));
+      write('Beobachtungsprotokoll – keine wissenschaftliche ZHR-Auswertung.');
+      pdf.save('astrohub-meteore-'+archiveDate()+'.pdf');
+    }catch{setProblem('PDF konnte nicht erzeugt werden.');}
+  };
+  const goto=(v:View)=>{setView(v);setMobile(false);};
+  const savePlace=(e:React.FormEvent<HTMLFormElement>)=>{e.preventDefault();const p={id:uid(),name:draft.name.trim(),lat:decimal(draft.lat),lon:decimal(draft.lon),elevation:decimal(draft.elevation)};if(!validPlace(p)){setProblem('Bitte gültigen Namen, Koordinaten und Höhe eingeben.');return;}if(commit(s=>({...s,places:[...s.places,p],activePlace:p.id}))){setDraft({name:'',lat:'',lon:'',elevation:'0'});setPlaces([]);goto('home');}};
+  const searchPlaces=async(e:React.FormEvent)=>{e.preventDefault();setPlaceStatus('Suche läuft …');setPlaces([]);try{const r=await query<{results:PlaceResult[]}>('/data/places?q='+encodeURIComponent(lookup));setPlaces(r.results);setPlaceStatus(r.results.length?'Ort auswählen':'Keine Treffer');}catch{setPlaceStatus('Ortssuche nicht verfügbar. Koordinaten können offline erfasst werden.');}};
+  const importBackup=async(file:File|undefined)=>{if(!file)return;try{if(file.size>8_000_000)throw Error('Datei zu gross');const v:unknown=JSON.parse(await file.text());if(!validState(v))throw Error('Ungültige AstroHub-Sicherung');if(window.confirm('Lokale Daten vollständig durch die Sicherung ersetzen?')&&commit(()=>v,true)){setLocked(false);setNotice('Sicherung importiert.');}}catch(e){setProblem(e instanceof Error?e.message:'Import fehlgeschlagen');}if(fileRef.current)fileRef.current.value='';};
+  const weatherStatus=weather?.value?(weatherFresh?'Aktuell':'Veraltet / Zeit prüfen'):'Nicht verfügbar';
+  const kpStatus=space?.kp.value?(kpFresh?'Aktuell':'Veraltet / Zeit prüfen'):'Nicht verfügbar';
+  const filtered=items.filter(t=>(!visible||t.alt>=0)&&(!favoritesOnly||state.favorites.includes(t.id))&&(!search||[t.id,t.name,t.type].join(' ').toLowerCase().includes(search.toLowerCase()))).sort((a,b)=>b.alt-a.alt);
+  return <div className="app">
+    {mobile&&<button className="mobile-shade" aria-label="Menü schliessen" onClick={()=>setMobile(false)}/>}<aside className={'sidebar '+(mobile?'open':'')}><div className="brand"><img src="/icon.svg" alt=""/><div><b>AstroHub</b><span>OPEN SOURCE • ALPHA</span></div></div><div className="nav-label">ARBEITSBEREICH</div>
+      <select aria-label="Arbeitsbereich" value={state.workspace} onChange={e=>commit(s=>({...s,workspace:e.target.value}))}>{state.workspaces.map(w=><option key={w}>{w}</option>)}</select>
+      <nav>{views.map(([id,icon,label])=><button key={id} className={view===id?'active':''} onClick={()=>goto(id)}><span className="nav-icon">{icon}</span>{label}</button>)}</nav>
+      <div className="sidebar-bottom"><button className="night-toggle" onClick={()=>commit(s=>({...s,night:!s.night}))}>{state.night?'◉ Rotlicht ausschalten':'◉ Roter Nachtmodus'}</button><small>Developed by Multimedia Zauber</small><a href="https://github.com/Multimedia-Zauber/astrohub" target="_blank" rel="noreferrer">GitHub · AGPL-3.0-or-later</a></div>
+    </aside>
+    <main><header><div className="header-left"><button className="mobile-menu" onClick={()=>setMobile(!mobile)} aria-label="Menü">☰</button><span className="location-dot"/><select aria-label="Aktiver Standort" value={state.activePlace} onChange={e=>commit(s=>({...s,activePlace:e.target.value}))}><option value="">Standort wählen</option>{state.places.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><span className="status">{online?'Netzwerk verbunden':'Offline'}</span></div><div className="header-right"><span>{new Date(now).toLocaleTimeString('de-CH',{hour12:false})}</span><button className="secondary" onClick={()=>void refresh()} disabled={fetching}>{fetching?'Lädt …':'↻ Synchronisieren'}</button></div></header>
+      {locked&&<div role="alert" className="banner">Lokaler Datenbestand ungültig. Bitte eine gültige Sicherung importieren; Änderungen sind gesperrt.</div>}
+      {problem&&<div role="alert" className="banner">{problem}<button onClick={()=>setProblem('')}>×</button></div>}
+      {notice&&<div role="status" className="banner success">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
+      <div className="content"><div className="page-title"><div><p className="eyebrow">{state.workspace} / {active?.name??'Kein Standort'}</p><h1>{views.find(v=>v[0]===view)?.[2]}</h1></div><span className="local-pill">LOKAL GESPEICHERT</span></div>
+      {view==='home'&&<>
+        <div className="hero"><div><p className="eyebrow">BEOBACHTUNGSPLANUNG</p><h2>{state.name?'Hallo '+state.name:'Dein Fenster zum Universum'}</h2><p>{active?active.name+' · '+fmt(active.lat,4)+'°, '+fmt(active.lon,4)+'° · '+active.elevation+' m':'Richte einen Standort ein, um deinen Nachthimmel zu berechnen.'}</p><button className="primary" onClick={()=>goto(active?'sky':'settings')}>{active?'Himmel erkunden →':'Standort einrichten →'}</button></div><div className="orbit-art" aria-hidden="true"><div/><div/><div/><span>✦</span></div></div>
+        <div className="metrics"><Metric label="Sonnenhöhe" value={local?fmt(local.sun.alt)+'°':'–'} detail={local?local.sun.alt< -18?'Astronomische Nacht':'Noch nicht astronomisch dunkel':'Standort erforderlich'}/><Metric label="Mondbeleuchtung" value={local?fmt(local.illumination,0)+' %':'–'} detail={local?'Mondhöhe '+fmt(local.moon.alt)+'°':'Standort erforderlich'}/><Metric label="Wolkendecke" value={cloud===null?'–':fmt(cloud,0)+' %'} detail={weatherStatus}/><Metric label="Planetarer Kp" value={fmt(kp)} detail={kpStatus}/></div>
+        <div className="grid two"><Panel title="Nächste Ereignisse">{local?<div className="data-list">{[['Sonnenuntergang',local.sunset],['Astronomische Nacht beginnt',local.darkStart],['Astronomische Nacht endet',local.darkEnd],['Sonnenaufgang',local.sunrise]].filter(([_,v])=>v).sort((a,b)=>(a[1] as Date).getTime()-(b[1] as Date).getTime()).map(([label,d])=><div key={String(label)}><span>{String(label)}</span><b>{time(d as Date)}</b></div>)}<small>Berechnete Zeiten, Geräte-Zeitzone; Horizont und Gelände nicht berücksichtigt.</small></div>:<Empty>Bitte zuerst einen Standort speichern.</Empty>}</Panel>
+        <Panel title="Jetzt über dem Horizont" action={<button className="secondary" onClick={()=>goto('sky')}>Alle Objekte</button>}>{items.length?<div className="data-list">{items.filter(t=>t.alt>10&&t.id!=='Sun').sort((a,b)=>b.alt-a.alt).slice(0,5).map(t=><div key={t.id}><span>{t.name}</span><b>{fmt(t.alt)}°</b></div>)}{!items.some(t=>t.alt>10&&t.id!=='Sun')&&<Empty>Keine Objekte aus dem Starterkatalog über 10°.</Empty>}</div>:<Empty>Standort fehlt.</Empty>}</Panel></div>
+        <Panel title="Deine Daten"><div className="metrics mini"><Metric label="Beobachtungen" value={String(state.observations.length)}/><Metric label="Meteor-Sitzungen" value={String(state.sessions.length)}/><Metric label="Instrumente" value={String(state.equipment.length)}/><Metric label="Aktive Alarme" value={String(state.alerts.filter(a=>a.enabled).length)}/></div></Panel>
+      </>}
+      {view==='sky'&&<><Panel title="Himmel planen" action={<button className="secondary" onClick={()=>setDate('')}>Jetzt</button>}><div className="form-row"><label>Datum / Uhrzeit (Gerätezeit)<input type="datetime-local" value={date} onChange={e=>setDate(e.target.value)}/></label><label>Intelligente Suche<input placeholder="M42, Jupiter, Galaxie …" value={search} onChange={e=>setSearch(e.target.value)}/></label><label className="check"><input type="checkbox" checked={visible} onChange={e=>setVisible(e.target.checked)}/> Über Horizont</label><label className="check"><input type="checkbox" checked={favoritesOnly} onChange={e=>setFavoritesOnly(e.target.checked)}/> Favoriten</label></div><p className="muted">Sonne, Mond, Planeten und 18 ausgewählte Katalogobjekte. Horizontposition ist keine Garantie für Sichtbarkeit; Wolken, Tageslicht und Gelände beachten.</p></Panel>
+      <div className="grid sky-grid"><Panel title="Himmelskarte"><SkyMap items={filtered} select={setSelected}/><small>Zenit im Zentrum · Norden oben · Osten links · nur Höhe ≥ 0°</small>{selected&&<div className="selected"><b>{selected.name}</b><div>Höhe {fmt(selected.alt)}° · Azimut {fmt(selected.az)}°</div><button className="secondary" onClick={()=>{setTarget(selected.name);goto('log');}}>Protokollieren</button></div>}</Panel><Panel title="Objekte"><div className="table-scroll"><table><thead><tr><th>Objekt</th><th>Höhe</th><th>Azimut</th><th>Mag</th><th></th></tr></thead><tbody>{filtered.map(t=><tr key={t.id}><td><button className="text-button" onClick={()=>setSelected(t)}>{t.name}<small>{t.id} · {t.type}</small></button></td><td>{fmt(t.alt)}°</td><td>{fmt(t.az)}°</td><td>{fmt(t.mag)}</td><td><button className="icon-button" aria-label={t.name+' Favorit'} aria-pressed={state.favorites.includes(t.id)} onClick={()=>commit(s=>({...s,favorites:s.favorites.includes(t.id)?s.favorites.filter(x=>x!==t.id):[...s.favorites,t.id]}))}>{state.favorites.includes(t.id)?'★':'☆'}</button></td></tr>)}</tbody></table>{!filtered.length&&<Empty>{active?'Keine Treffer':'Standort fehlt'}</Empty>}</div></Panel></div></>}
+      {view==='space'&&<><div className="callout">{dataStatus}. Der Kp-Index beschreibt globale geomagnetische Aktivität, nicht die lokale Polarlichtsichtbarkeit. Keine Garantie für Polarlicht.</div><Panel title="Sonnenaktivität · NOAA SWPC"><div className="metrics"><Metric label="Kp-Index" value={fmt(kp)} detail={kpStatus}/><Metric label="Sonnenwind" value={number(space?.plasma.value?.speed)===null?'–':fmt(number(space?.plasma.value?.speed),0)+' km/s'} detail={isFresh(space?.plasma,45,space?.plasma.value?.time_tag)?'Aktuell':'Nicht aktuell / verfügbar'}/><Metric label="Bz GSM" value={number(space?.mag.value?.bz_gsm)===null?'–':fmt(number(space?.mag.value?.bz_gsm))+' nT'} detail={isFresh(space?.mag,45,space?.mag.value?.time_tag)?'Aktuell':'Nicht aktuell / verfügbar'}/><Metric label="Dichte" value={number(space?.plasma.value?.density)===null?'–':fmt(number(space?.plasma.value?.density))+' /cm³'}/></div><div className="data-list">{[['Kp',space?.kp],['Plasma',space?.plasma],['Magnetfeld',space?.mag]].map(([label,p])=><div key={String(label)}><span>{String(label)}</span><b>{typeof p==='object'&&p?String(p.value?.time_tag??'–')+' UTC':'–'}</b></div>)}</div><a href="https://www.swpc.noaa.gov/" target="_blank" rel="noreferrer">Quelle: NOAA Space Weather Prediction Center ↗</a></Panel>
+      <Panel title="Wetter am Standort · Open-Meteo"><div className="metrics"><Metric label="Wolken" value={cloud===null?'–':fmt(cloud,0)+' %'} detail={weatherStatus}/><Metric label="Temperatur" value={weather?.value?fmt(number(weather.value.current.temperature_2m))+' °C':'–'}/><Metric label="Feuchte" value={weather?.value?fmt(number(weather.value.current.relative_humidity_2m))+' %':'–'}/><Metric label="Wind" value={weather?.value?fmt(number(weather.value.current.wind_speed_10m))+' km/h':'–'}/></div><small>Modellzeit: {String(weather?.value?.current?.time??'–')} UTC · Letzter Abruf {time(weather?.fetched_at)}</small>{weather?.value?.hourly&&<div className="forecast">{weather.value.hourly.time.map((v,i)=>({v,i})).filter(({v})=>Date.parse(String(v)+'Z')>=now).slice(0,12).map(({v,i})=><div key={String(v)}><small>{new Date(String(v)+'Z').toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})}</small><div className="bar"><i style={{height:(number(weather.value?.hourly.cloud_cover[i])??0)+'%'}}/></div><b>{fmt(number(weather.value?.hourly.cloud_cover[i]),0)}%</b></div>)}</div>}<p><a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Wetterdaten: Open-Meteo ↗</a></p></Panel></>}
+      {view==='meteor'&&<><div className="grid two"><Panel title="Neue Sitzung"><form onSubmit={startSession} className="form-row"><label>Sitzungsname<input name="name" placeholder="Geminiden, freie Beobachtung"/></label><button className="primary" disabled={!active||state.sessions.some(s=>!s.ended)}>Sitzung starten</button></form><small>Standort: {active?.name??'Bitte Standort wählen'}. Jede Aufnahme wird sofort lokal gespeichert, mit UTC-Zeitstempel.</small></Panel><Panel title="Sitzung auswählen"><select aria-label="Sitzung auswählen" value={session?.id??''} onChange={e=>setActiveSession(e.target.value)}><option value="">Keine Sitzung</option>{state.sessions.map(s=><option key={s.id} value={s.id}>{s.name} · {time(s.started)}</option>)}</select></Panel></div>
+      {session&&<><Panel title={session.name} action={<span className="local-pill">{session.ended?'Beendet':session.pausedAt?'Pausiert':'Aktiv'}</span>}><div className="counter-layout"><div><div className="counter-number">{session.events.filter(e=>!e.invalid).length}</div><span>Meteore · {fmt(elapsed(session,now)/60,1)} min aktive Zeit</span></div><button className="counter" disabled={!!session.ended||!!session.pausedAt} onClick={record}>+ Meteor<span>Antippen oder Leertaste</span></button></div><div className="form-row"><label>Magnitude (optional)<input value={magnitude} onChange={e=>setMagnitude(e.target.value)} placeholder="z. B. −1"/></label><label>Meteorstrom (optional)<input value={shower} onChange={e=>setShower(e.target.value)} placeholder="z. B. GEM"/></label>{!session.ended&&<><button className="secondary" onClick={()=>modifySession(s=>s.pausedAt?{...s,pausedMs:s.pausedMs+Date.now()-Date.parse(s.pausedAt),pausedAt:null}:{...s,pausedAt:stamp()})}>{session.pausedAt?'Fortsetzen':'Pause'}</button><button className="secondary" onClick={finish}>Sitzung beenden</button></>}</div><label>Notizen<textarea value={session.notes} onChange={e=>modifySession(s=>({...s,notes:e.target.value}))}/></label></Panel><Panel title="Aufzeichnungen" action={<div className="actions"><button className="secondary" onClick={()=>download('meteore-'+archiveDate()+'.csv',sessionCsv(session),'text/csv;charset=utf-8')}>CSV</button><button className="secondary" onClick={()=>download('meteore-'+archiveDate()+'.json',JSON.stringify(session,null,2),'application/json')}>JSON</button><button className="primary" onClick={()=>void exportPdf(session)}>PDF</button></div>}><div className="table-scroll"><table><thead><tr><th>Zeit UTC</th><th>Magnitude</th><th>Strom</th><th>Status</th></tr></thead><tbody>{[...session.events].reverse().map(e=><tr key={e.id}><td>{e.at}</td><td>{e.magnitude||'–'}</td><td>{e.shower||'–'}</td><td><button className="secondary" onClick={()=>modifySession(s=>({...s,events:s.events.map(x=>x.id===e.id?{...x,invalid:!x.invalid}:x)}))}>{e.invalid?'Wiederherstellen':'Korrigieren'}</button></td></tr>)}</tbody></table>{!session.events.length&&<Empty>Noch keine Meteore erfasst.</Empty>}</div><small>Korrekturen bleiben erhalten. Keine ZHR, Triangulation oder Bahnberechnung.</small></Panel></>}</>}
+      {view==='log'&&<><Panel title="Beobachtung erfassen"><form onSubmit={e=>{e.preventDefault();if(!active)return;const f=new FormData(e.currentTarget);if(commit(s=>({...s,observations:[{id:uid(),at:stamp(),target:target.trim(),note:String(f.get('note')),place:{...active}},...s.observations]}))){setTarget('');e.currentTarget.reset();}}}><label>Objekt<input required value={target} onChange={e=>setTarget(e.target.value)} placeholder="Jupiter, M42 …"/></label><label>Beobachtung<textarea name="note" required placeholder="Instrument, Bedingungen, Zeichnungshinweise …"/></label><button className="primary" disabled={!active||!target.trim()}>Beobachtung speichern</button></form></Panel><Panel title="Beobachtungsbuch" action={<button className="secondary" onClick={()=>download('beobachtungen.json',JSON.stringify(state.observations,null,2),'application/json')}>JSON exportieren</button>}>{state.observations.length?state.observations.map(o=><article className="log-entry" key={o.id}><b>{o.target}</b><small>{o.place.name} · {time(o.at)}</small><p>{o.note}</p></article>):<Empty>Noch keine Beobachtung gespeichert.</Empty>}</Panel></>}
+      {view==='equipment'&&<><Panel title="Instrument hinzufügen"><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);const equipment:Equipment={id:uid(),name:String(f.get('name')).trim(),aperture:decimal(f.get('aperture')),focal:decimal(f.get('focal')),eyepiece:decimal(f.get('eyepiece')),sensorWidth:decimal(f.get('sensorWidth')),sensorHeight:decimal(f.get('sensorHeight'))};if(!equipment.name||Object.values(equipment).slice(2).some(v=>typeof v!=='number'||!Number.isFinite(v)||v<=0)){setProblem('Bitte positive Abmessungen eingeben.');return;}if(commit(s=>({...s,equipment:[...s.equipment,equipment]})))e.currentTarget.reset();}}><div className="form-row"><label>Name<input name="name" required placeholder="Mein Teleskop"/></label>{[['aperture','Öffnung (mm)','150'],['focal','Brennweite (mm)','750'],['eyepiece','Okular (mm)','25'],['sensorWidth','Sensorbreite (mm)','23.5'],['sensorHeight','Sensorhöhe (mm)','15.6']].map(([n,l,d])=><label key={n}>{l}<input type="number" step="any" min="0.01" required name={n} defaultValue={d}/></label>)}</div><button className="primary">Instrument speichern</button></form></Panel><div className="grid two">{state.equipment.map(e=>{const o=optics(e);return <Panel key={e.id} title={e.name} action={<button className="secondary" onClick={()=>{if(confirm('Instrument entfernen?'))commit(s=>({...s,equipment:s.equipment.filter(x=>x.id!==e.id)}));}}>Entfernen</button>}><p>{e.aperture} mm · {e.focal} mm · f/{fmt(o.ratio)}</p><div className="metrics mini"><Metric label="Vergrösserung" value={fmt(o.magnification)+'×'}/><Metric label="Austrittspupille" value={fmt(o.exitPupil)+' mm'}/><Metric label="Kamera-Bildfeld" value={fmt(o.width,2)+'° × '+fmt(o.height,2)+'°'}/></div><small>Ideale geometrische Berechnung, ohne Korrektoren und Vignettierung.</small></Panel>;})}</div></>}
+      {view==='alerts'&&<><Panel title="Persönlicher Alarm"><form className="form-row" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);const threshold=decimal(f.get('threshold'));if(!Number.isFinite(threshold)||threshold<0||threshold>(alertKind==='kp'?9:100))return;commit(s=>({...s,alerts:[...s.alerts,{id:uid(),kind:alertKind,threshold,enabled:true,fired:null}]}));}}><label>Messwert<select value={alertKind} onChange={e=>setAlertKind(e.target.value as Alert['kind'])}><option value="kp">Kp ≥ Schwelle</option><option value="cloud">Wolken ≤ Schwelle %</option></select></label><label>Schwelle<input key={alertKind} name="threshold" required type="number" min="0" max={alertKind==='kp'?9:100} step="0.1" defaultValue={alertKind==='kp'?6:25}/></label><button className="primary">Alarm hinzufügen</button></form><p>Alarme werden bei frischen Daten ausgewertet, solange AstroHub geöffnet ist. Keine Hintergrund-Pushs oder E-Mails. Kp allein bedeutet nicht, dass Polarlicht sichtbar ist.</p><button className="secondary" onClick={async()=>{if(typeof Notification==='undefined'){setNotice('Browser-Benachrichtigungen nicht verfügbar.');return;}try{const p=await Notification.requestPermission();setAllowNotify(p==='granted');setNotice(p==='granted'?'Browser-Benachrichtigungen aktiviert.':'Benachrichtigungen nicht erlaubt.');}catch{setNotice('Benachrichtigungen nicht verfügbar.');}}}>{allowNotify?'Browser-Benachrichtigungen erlaubt':'Browser-Benachrichtigungen erlauben'}</button></Panel><Panel title="Alarmregeln">{state.alerts.length?state.alerts.map(a=><div className="rule" key={a.id}><label className="check"><input type="checkbox" checked={a.enabled} onChange={e=>commit(s=>({...s,alerts:s.alerts.map(x=>x.id===a.id?{...x,enabled:e.target.checked,fired:null}:x)}))}/><b>{a.kind==='kp'?'Kp ≥ ':'Wolken ≤ '}{a.threshold}{a.kind==='cloud'?' %':''}</b></label><small>{a.fired?'Ausgelöst: '+time(a.fired):'Noch nicht ausgelöst'}</small><button className="secondary" onClick={()=>commit(s=>({...s,alerts:s.alerts.filter(x=>x.id!==a.id)}))}>Entfernen</button></div>):<Empty>Noch keine Alarmregeln.</Empty>}</Panel></>}
+      {view==='settings'&&<><div className="grid two"><Panel title="Mein Profil"><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);commit(s=>({...s,name:String(f.get('name')).trim()}));}}><label>Dein Name<input name="name" defaultValue={state.name} placeholder="Name (optional)"/></label><button className="primary">Speichern</button></form><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);const w=String(f.get('workspace')).trim();if(w&&!state.workspaces.includes(w)&&commit(s=>({...s,workspaces:[...s.workspaces,w],workspace:w})))e.currentTarget.reset();}}><label>Neuer Arbeitsbereich<input name="workspace" placeholder="Astrofotografie, Radioastronomie …" required/></label><button className="secondary">Arbeitsbereich hinzufügen</button></form><small>Arbeitsbereiche sind derzeit benannte Ansichten mit gemeinsamem Datenbestand.</small></Panel><Panel title="Beobachtungsstandorte"><form onSubmit={searchPlaces} className="form-row"><label>Ort suchen<input required minLength={2} value={lookup} onChange={e=>setLookup(e.target.value)} placeholder="Schmitten, Bern …"/></label><button className="secondary">Online suchen</button></form>{placeStatus&&<small>{placeStatus}</small>}{places.map(p=><button className="place-result" key={p.id} onClick={()=>setDraft({name:[p.name,p.admin1,p.country].filter(Boolean).join(', '),lat:String(p.latitude),lon:String(p.longitude),elevation:String(p.elevation??0)})}>{p.name} · {p.admin1} · {p.country}</button>)}<form onSubmit={savePlace}><label>Standortname<input value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})} required/></label><div className="form-row"><label>Breitengrad<input required value={draft.lat} onChange={e=>setDraft({...draft,lat:e.target.value})} placeholder="46.8" inputMode="decimal"/></label><label>Längengrad<input required value={draft.lon} onChange={e=>setDraft({...draft,lon:e.target.value})} placeholder="7.2" inputMode="decimal"/></label><label>Höhe (m)<input required value={draft.elevation} onChange={e=>setDraft({...draft,elevation:e.target.value})} inputMode="decimal"/></label></div><button className="primary">Standort speichern</button></form><div className="data-list">{state.places.map(p=><div key={p.id}><span>{p.name}</span><button className="secondary" onClick={()=>{if(confirm('Standort entfernen? Historische Beobachtungen bleiben erhalten.'))commit(s=>({...s,places:s.places.filter(x=>x.id!==p.id),activePlace:s.activePlace===p.id?'':s.activePlace}));}}>Entfernen</button></div>)}</div></Panel></div><div className="grid two"><Panel title="Daten und Sicherung"><p>Diese Alpha speichert Beobachtungen im Browserprofil auf diesem Gerät. Ein Backup schützt vor Datenverlust beim Löschen von Browserdaten. Keine automatische Synchronisierung zwischen Geräten.</p><div className="actions"><button className="primary" disabled={locked} onClick={()=>download('astrohub-backup-'+archiveDate()+'.json',JSON.stringify(state,null,2),'application/json')}>Sicherung exportieren</button><button className="secondary" onClick={()=>fileRef.current?.click()}>Importieren</button><input type="file" hidden ref={fileRef} accept=".json,application/json" onChange={e=>void importBackup(e.target.files?.[0])}/></div></Panel><Panel title="Update-Center"><p>Installierte Version: 0.1.0-alpha.1</p>{update?.value?<><b>GitHub Release: {update.value.tag_name}</b><p>{update.value.name} · {time(update.value.published_at)}</p><small>{update.stale?'Gespeicherter Stand':'Letzte Abfrage '+time(update.fetched_at)}</small></>:<Empty>Kein Release abrufbar oder noch nicht veröffentlicht.</Empty>}<a href="https://github.com/Multimedia-Zauber/astrohub/releases" target="_blank" rel="noreferrer">GitHub-Releases ansehen ↗</a><p>Updates werden nicht automatisch installiert.</p></Panel></div><Panel title="Open Source unterstützen"><p>AstroHub ist freie Software. Wer die Entwicklung unterstützen möchte, kann auf GitHub Fehler melden, Ideen beitragen oder Code einreichen. Eine Spendenadresse ist noch nicht eingerichtet.</p><a href="https://github.com/Multimedia-Zauber/astrohub" target="_blank" rel="noreferrer">Projekt auf GitHub ↗</a></Panel></>}
+      <footer>AstroHub · Version 0.1.0-alpha.1 · Developed by Multimedia Zauber</footer></div></main></div>;
 }
-
-function Choice({ active, onClick, title, text }: { active: boolean; onClick: () => void; title: string; text?: string }) {
-  return <button className={`choice ${active ? 'selected' : ''}`} onClick={onClick}><strong>{title}</strong>{text && <span>{text}</span>}</button>;
+function SkyMap({items,select}:{items:Target[];select:(t:Target)=>void}){
+  return <svg className="sky-map" viewBox="0 0 360 360" role="img" aria-label="Himmelskarte mit Horizont und Objektpositionen"><circle cx="180" cy="180" r="151" className="sky-bg"/>{[50,100,150].map(r=><circle key={r} cx="180" cy="180" r={r} className="sky-line"/>)}<path d="M30 180H330M180 30V330" className="sky-line"/>{[['N',180,19],['S',180,350],['O',12,184],['W',348,184]].map(([t,x,y])=><text key={t} x={x} y={y} textAnchor="middle" className="sky-label">{t}</text>)}{items.filter(t=>t.alt>=0).map(t=>{const r=150*(90-t.alt)/90,a=t.az*Math.PI/180;const x=180-r*Math.sin(a),y=180-r*Math.cos(a);return <g key={t.id} role="button" tabIndex={0} aria-label={t.name} onClick={()=>select(t)} onKeyDown={e=>{if(e.key==='Enter')select(t);}}><circle cx={x} cy={y} r={t.type==='Planet'?4:3} className="star"/><title>{t.name}</title><text x={x+6} y={y-5} className="object-label">{t.id}</text></g>;})}</svg>;
 }
-
-function Wizard({ title, subtitle, step, back, next, nextLabel, labels, children }: { title: string; subtitle?: string; step: number; back: () => void; next: () => void; nextLabel?: string; labels: typeof copy.de; children: React.ReactNode }) {
-  return <div className="wizard"><div className="progress"><span style={{ width: `${step * 20}%` }}/></div><p className="kicker">ASTROHUB SETUP · {step}/5</p><h1>{title}</h1>{subtitle && <p className="subtitle">{subtitle}</p>}<div className="wizard-body">{children}</div><div className="actions"><button className="secondary" onClick={back}>← {labels.back}</button><button className="primary" onClick={next}>{nextLabel || labels.next} →</button></div></div>;
-}
-
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<App/>);
+if(import.meta.env.PROD&&'serviceWorker' in navigator)window.addEventListener('load',()=>{void navigator.serviceWorker.register('/sw.js').catch(()=>{});});

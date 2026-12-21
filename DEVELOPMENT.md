@@ -7,7 +7,7 @@ This document describes the first 0.1 Alpha development stack.
 - PHP 8.2+ with PDO SQLite
 - Composer
 - Python 3.11+
-- Node.js 20+ and npm
+- Node.js 22 LTS and npm
 
 ## 1. Science service
 
@@ -41,13 +41,13 @@ The first request creates the local SQLite database under `runtime/astrohub.sqli
 
 ```bash
 cd apps/web
-npm install
+npm ci
 npm run dev
 ```
 
 Open `http://127.0.0.1:5173`.
 
-The foundation screen shows whether Core, SQLite and the Science service are reachable.
+The working browser alpha uses the local Science provider gateway through the Vite proxy. Core API remains separately runnable; database integration is not yet connected to the browser alpha.
 
 ## Foundation ports
 
@@ -61,4 +61,6 @@ These defaults are for local development only.
 
 ## Architecture rule
 
-The browser talks to AstroHub Core. Core owns persistence and application workflows. Scientific calculations are delegated to the local Science service. External astronomy providers will be accessed through provider interfaces rather than directly from UI components.
+Target architecture: Core owns durable multi-device persistence. In the field alpha, browser storage supports disconnected operation and Astronomy Engine calculates ephemerides offline. The science gateway receives provider queries and independently caches upstream responses.
+
+Run provider tests: `python -m unittest discover -s tests -p "test_*.py"` (install `httpx` as a test dependency). Run `npm ci && npm run build` in apps/web to type-check and bundle.
