@@ -40,3 +40,14 @@ def sky_search(q: str = Query(default="", max_length=100), object_type: Optional
 @app.post("/v1/sky/visible")
 def sky_visible(payload: VisibilityRequest) -> dict:
     return visible_objects(payload)
+
+
+# Local desktop/browser distribution; API routes are registered before static UI.
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from .providers import router as provider_router
+
+app.include_router(provider_router)
+dist = Path(__file__).resolve().parents[2] / "apps" / "web" / "dist"
+if (dist / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=dist, html=True), name="astrohub-ui")

@@ -1,0 +1,6 @@
+AstroHub
+Copyright (C) 2026 Multimedia Zauber
+SPDX-License-Identifier: AGPL-3.0-or-later
+Third-party dependencies retain their own licences; see package metadata and
+the installed dependency licence files. Astronomy Engine: MIT.
+Public data sources are attributed in the interface and documentation.
